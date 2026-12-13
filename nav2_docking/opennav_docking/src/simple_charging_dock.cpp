@@ -15,8 +15,9 @@
 #include <cmath>
 #include <chrono>
 
-#include "nav2_ros_common/tf_manager.hpp"
+#include "nav2_ros_common/transform_manager.hpp"
 #include "nav2_ros_common/node_utils.hpp"
+#include "nav2_ros_common/validate_messages.hpp"
 #include "opennav_docking/simple_charging_dock.hpp"
 #include "opennav_docking/utils.hpp"
 
@@ -27,10 +28,10 @@ namespace opennav_docking
 
 void SimpleChargingDock::configure(
   const nav2::LifecycleNode::WeakPtr & parent,
-  const std::string & name, nav2::TransformManager::SharedPtr tf_manager)
+  const std::string & name, nav2::TransformManager::SharedPtr transform_manager)
 {
   name_ = name;
-  tf_manager_ = tf_manager;
+  transform_manager_ = transform_manager;
   is_charging_ = false;
   node_ = parent.lock();
   if (!node_) {
@@ -112,6 +113,11 @@ void SimpleChargingDock::configure(
     dock_pose_sub_ = node_->create_subscription<geometry_msgs::msg::PoseStamped>(
       "detected_dock_pose",
       [this](const geometry_msgs::msg::PoseStamped::ConstSharedPtr & pose) {
+        if (!nav2::validateMsg(*pose)) {
+          RCLCPP_ERROR(
+            node_->get_logger(), "Received detected dock pose message is malformed. Rejecting.");
+          return;
+        }
         detected_dock_pose_ = *pose;
         initial_pose_received_ = true;
       },
@@ -141,6 +147,11 @@ void SimpleChargingDock::configure(
     battery_sub_ = node_->create_subscription<sensor_msgs::msg::BatteryState>(
       "battery_state",
       [this](const sensor_msgs::msg::BatteryState::ConstSharedPtr & state) {
+        if (!nav2::validateMsg(*state)) {
+          RCLCPP_ERROR(
+            node_->get_logger(), "Received battery state message is malformed. Rejecting.");
+          return;
+        }
         is_charging_ = state->current > charging_threshold_;
       });
   }
@@ -229,7 +240,7 @@ bool SimpleChargingDock::getRefinedPose(geometry_msgs::msg::PoseStamped & pose, 
             "Provided a detection pose without a timestamp, unexpected");
     }
     std::string detected_pose_error;
-    const auto detected_pose = tf_manager_->transformStampedPose(
+    const auto detected_pose = transform_manager_->transformStampedPose(
       pose.header.frame_id, detected, 0.2, &detected_pose_error);
     if (!detected_pose) {
       RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 2000,
@@ -283,7 +294,7 @@ bool SimpleChargingDock::isDocked()
   }
 
   std::string base_pose_error;
-  const auto base_pose = tf_manager_->getLatestPose(
+  const auto base_pose = transform_manager_->getLatestPose(
     dock_pose_.header.frame_id, base_frame_id_, transform_staleness_threshold_, &base_pose_error);
   if (!base_pose) {
     RCLCPP_ERROR(node_->get_logger(), "Failed to get robot pose while checking docking state: %s",
@@ -316,6 +327,11 @@ bool SimpleChargingDock::hasStoppedCharging()
 void SimpleChargingDock::jointStateCallback(
   const sensor_msgs::msg::JointState::ConstSharedPtr & state)
 {
+  if (!nav2::validateMsg(*state)) {
+    RCLCPP_ERROR(node_->get_logger(), "Received joint state message is malformed. Rejecting.");
+    return;
+  }
+
   double velocity = 0.0;
   double effort = 0.0;
   for (size_t i = 0; i < state->name.size(); ++i) {
@@ -371,6 +387,11 @@ bool SimpleChargingDock::startDetectionProcess()
     dock_pose_sub_ = node_->create_subscription<geometry_msgs::msg::PoseStamped>(
       "detected_dock_pose",
       [this](const geometry_msgs::msg::PoseStamped::ConstSharedPtr & pose) {
+        if (!nav2::validateMsg(*pose)) {
+          RCLCPP_ERROR(
+            node_->get_logger(), "Received detected dock pose message is malformed. Rejecting.");
+          return;
+        }
         detected_dock_pose_ = *pose;
         initial_pose_received_ = true;
       },
